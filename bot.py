@@ -27,6 +27,7 @@ GAP_NEIGHBORS = ROOT / "gap_neighbors.csv"
 HOLIDAY_SUMMARY = ROOT / "holiday_summary.csv"
 HOLIDAY_CHART = ROOT / "holiday_logins.png"
 DISTANCE_FLAGS = ROOT / "distance_flags.csv"
+DISTANCE_CHART = ROOT / "distance_flags.png"
 
 EARTH_RADIUS_MILES = 3958.8
 
@@ -787,6 +788,82 @@ def haversine_miles(lat1, lon1, lat2, lon2):
     return 2 * EARTH_RADIUS_MILES * np.arcsin(np.sqrt(a))
 
 
+def travel_chart(far, flagged, closest, min_miles, max_mph):
+    """Scatter of hours since previous login (log x) vs. miles for every pair
+    at least `min_miles` apart, with the flag rule drawn as a shaded zone.
+    Flagged pairs in orange, the closest-to-limit pairs in blue, rest gray."""
+    text, muted, grid = "#191919", "#666666", "#e5e5e5"
+    ordinary_color, closest_color, flag_color = "#b8b8b8", "#257de0", "#f47230"
+
+    x_min, x_max = 0.1, 200
+    y_max = max(2000, far["Miles"].max() * 1.1) if len(far) else 2000
+
+    fig, ax = plt.subplots(figsize=(9, 5.5), dpi=200)
+    fig.patch.set_facecolor("white")
+    ax.set_xscale("log")
+
+    # Flag rule: above the max_mph line (and at least min_miles) is flagged.
+    xs = np.logspace(np.log10(x_min), np.log10(x_max), 400)
+    line = max_mph * xs
+    ax.fill_between(xs, np.maximum(line, min_miles), y_max,
+                    where=line < y_max, color=flag_color, alpha=0.08,
+                    linewidth=0, zorder=0)
+    ax.plot(xs, line, color=flag_color, linestyle="--", linewidth=1.2, zorder=1,
+            label=f"{max_mph} mph (faster than a commercial flight)")
+    ax.axhline(min_miles, color=muted, linestyle=":", linewidth=1, zorder=1,
+               label=f"{min_miles}-mile minimum")
+    ax.text(0.13, y_max * 0.93, f"Flagged zone: over {max_mph} mph",
+            fontsize=9, color=text, va="top")
+
+    ordinary = far.drop(index=closest.index.union(flagged.index))
+    ax.scatter(ordinary["Hours"], ordinary["Miles"], s=12, color=ordinary_color,
+               alpha=0.6, linewidths=0, zorder=2,
+               label=f"Other pairs ≥{min_miles} miles ({len(ordinary):,})")
+    near = closest.drop(index=closest.index.intersection(flagged.index))
+    ax.scatter(near["Hours"], near["Miles"], s=30, color=closest_color,
+               linewidths=0, zorder=3,
+               label=f"{len(near)} fastest pairs (closest to the limit)")
+    ax.scatter(flagged["Hours"], flagged["Miles"], s=60, color=flag_color,
+               edgecolors=text, linewidths=0.8, zorder=4,
+               label=f"Flagged pairs ({len(flagged):,})")
+
+    if len(closest):
+        top = closest.iloc[0]
+        users = closest["UserName"].unique()
+        who = users[0] if len(users) == 1 else f"{len(users)} usernames"
+        ax.annotate(
+            f"{who} ({top['PrevState']} ↔ {top['State']}), "
+            f"fastest {top['MPH']:,.0f} mph",
+            xy=(top["Hours"], top["Miles"]), xytext=(150, y_max * 0.72),
+            ha="right", fontsize=8, color=text,
+            arrowprops=dict(arrowstyle="-", color=muted, linewidth=0.8),
+        )
+
+    ax.set_xlim(x_min, x_max)
+    ax.set_ylim(0, y_max)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.set_xlabel("Hours since previous login (log scale)", color=muted, fontsize=9)
+    ax.set_ylabel("Distance from previous login (miles)", color=muted, fontsize=9)
+    ax.set_title(
+        f"Consecutive U.S. logins ≥{min_miles} miles apart: "
+        f"{len(flagged):,} exceed {max_mph} mph",
+        loc="left", fontsize=12, color=text, pad=12,
+    )
+    ax.legend(loc="upper left", bbox_to_anchor=(0, -0.13), ncol=2,
+              frameon=False, fontsize=8, labelcolor=text)
+    ax.grid(color=grid, linewidth=0.8, zorder=0)
+    ax.tick_params(colors=muted, length=0, labelsize=9)
+    for side in ["top", "right"]:
+        ax.spines[side].set_visible(False)
+    for side in ["left", "bottom"]:
+        ax.spines[side].set_color(muted)
+    fig.tight_layout()
+    fig.savefig(DISTANCE_CHART)
+    plt.close(fig)
+    return DISTANCE_CHART.name
+
+
 def travel_check(log, min_miles=100, max_mph=500, closest_n=10):
     """Flag consecutive successful U.S. logins by the same username that are at
     least `min_miles` apart and imply a speed over `max_mph` (faster than a
@@ -878,7 +955,13 @@ def travel_check(log, min_miles=100, max_mph=500, closest_n=10):
         f"{r.Miles:,.2f} | {r.Hours:,.2f} | {r.MPH:,.2f} |"
         for r in closest.itertuples()
     ]
-    lines.append("")
+    chart_file = travel_chart(far, flagged, closest, min_miles, max_mph)
+    lines += [
+        "",
+        f"![Hours since previous login vs. distance, pairs ≥{min_miles} miles "
+        f"apart]({chart_file})",
+        "",
+    ]
     return lines
 
 

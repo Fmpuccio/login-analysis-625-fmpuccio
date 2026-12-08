@@ -283,6 +283,8 @@ Also saved as `holiday_summary.csv`.
 | MPiddlesden66 | Illinois | California | 2022-09-20 21:18:02 | 2022-09-21 07:53:04 | 1,782.38 | 10.58 | 168.41 |
 | MPiddlesden66 | California | Illinois | 2022-11-14 20:59:35 | 2022-11-15 07:54:57 | 1,782.38 | 10.92 | 163.18 |
 
+![Hours since previous login vs. distance, pairs ≥100 miles apart](distance_flags.png)
+
 ## Full list: logins after termination
 
 All 4,595 logins, sorted by `LogEntry` ascending. Also saved as `post_termination_logins.csv`.
