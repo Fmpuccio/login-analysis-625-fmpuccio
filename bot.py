@@ -26,7 +26,7 @@ MISSING_ENTRIES = ROOT / "missing_log_entries.csv"
 GAP_NEIGHBORS = ROOT / "gap_neighbors.csv"
 HOLIDAY_SUMMARY = ROOT / "holiday_summary.csv"
 HOLIDAY_CHART = ROOT / "holiday_logins.png"
-TRAVEL_FLAGS = ROOT / "travel_flags.csv"
+DISTANCE_FLAGS = ROOT / "distance_flags.csv"
 
 EARTH_RADIUS_MILES = 3958.8
 
@@ -790,7 +790,7 @@ def haversine_miles(lat1, lon1, lat2, lon2):
 def travel_check(log, min_miles=100, max_mph=500, closest_n=10):
     """Flag consecutive successful U.S. logins by the same username that are at
     least `min_miles` apart and imply a speed over `max_mph` (faster than a
-    commercial flight). Flagged pairs -> travel_flags.csv."""
+    commercial flight). Flagged pairs -> distance_flags.csv."""
     us = log[(log["Country"] == "United States") & (log["LoginSuccess"] == "Success")].copy()
     us["Timestamp"] = us["Date"] + pd.to_timedelta(us["LoginTime"])
     us = us.sort_values(["UserName", "Timestamp", "LogEntry"])
@@ -817,14 +817,28 @@ def travel_check(log, min_miles=100, max_mph=500, closest_n=10):
     far = pairs[pairs["Miles"] >= min_miles]
     flagged = far[far["MPH"] > max_mph].sort_values(["UserName", "Timestamp"])
 
-    cols = [
-        "UserName", "PrevLogEntry", "LogEntry", "PrevTimestamp", "Timestamp",
-        "PrevState", "State", "PrevLatitude", "PrevLongitude", "Latitude",
-        "Longitude", "Miles", "Hours", "MPH",
-    ]
-    flagged[cols].round({"Miles": 2, "Hours": 2, "MPH": 2}).to_csv(
-        TRAVEL_FLAGS, index=False
+    same_day = int(
+        (flagged["PrevTimestamp"].dt.normalize() == flagged["Timestamp"].dt.normalize()).sum()
     )
+    out = pd.DataFrame({
+        "UserName": flagged["UserName"],
+        "PrevLogEntry": flagged["PrevLogEntry"],
+        "LogEntry": flagged["LogEntry"],
+        "PrevDate": flagged["PrevTimestamp"].dt.strftime("%Y-%m-%d"),
+        "PrevTime": flagged["PrevTimestamp"].dt.strftime("%H:%M:%S"),
+        "Date": flagged["Timestamp"].dt.strftime("%Y-%m-%d"),
+        "Time": flagged["Timestamp"].dt.strftime("%H:%M:%S"),
+        "PrevState": flagged["PrevState"],
+        "PrevLatitude": flagged["PrevLatitude"],
+        "PrevLongitude": flagged["PrevLongitude"],
+        "State": flagged["State"],
+        "Latitude": flagged["Latitude"],
+        "Longitude": flagged["Longitude"],
+        "Miles": flagged["Miles"].round(2),
+        "ElapsedHours": flagged["Hours"].round(2),
+        "MPH": flagged["MPH"].round(2),
+    })
+    out.to_csv(DISTANCE_FLAGS, index=False)
 
     closest = far.sort_values(
         ["MPH", "UserName", "LogEntry"], ascending=[False, True, True]
@@ -848,7 +862,9 @@ def travel_check(log, min_miles=100, max_mph=500, closest_n=10):
         f"(from {far['UserName'].nunique():,} usernames)",
         f"- **Pairs flagged:** {len(flagged):,} "
         f"(from {flagged['UserName'].nunique():,} usernames). "
-        f"Full list: `{TRAVEL_FLAGS.name}`.",
+        f"Full list: `{DISTANCE_FLAGS.name}`.",
+        f"  - **Flagged pairs on the same day** (both logins share a `Date`): "
+        f"{same_day:,}",
         "",
         f"**Closest to the limit: the {len(closest)} fastest pairs at least "
         f"{min_miles} miles apart**",

@@ -265,7 +265,8 @@ Also saved as `holiday_summary.csv`.
 - **Successful U.S. logins:** 1,035,745
 - **Consecutive pairs:** 1,035,274
 - **Pairs at least 100 miles apart:** 936 (from 22 usernames)
-- **Pairs flagged:** 0 (from 0 usernames). Full list: `travel_flags.csv`.
+- **Pairs flagged:** 0 (from 0 usernames). Full list: `distance_flags.csv`.
+  - **Flagged pairs on the same day** (both logins share a `Date`): 0
 
 **Closest to the limit: the 10 fastest pairs at least 100 miles apart**
 
