@@ -285,6 +285,107 @@ Also saved as `holiday_summary.csv`.
 
 ![Hours since previous login vs. distance, pairs ≥100 miles apart](distance_flags.png)
 
+## Repeated failed logins (account lockout)
+
+A **run** is 5 or more failed attempts in a row by the same username (ordered by time), with no success in between. If runs keep going and end in a success, the account was not locked. All usernames are included; the second column leaves out `Admin` and runs that start with an attempt from North Korea (the July 4 burst).
+
+| | All runs | Excluding Admin and the burst |
+|---|---:|---:|
+| Runs of 5+ failures | 1,041 | 1,039 |
+| … lasting 10 minutes or less | 707 | 707 |
+| … followed by a successful login | 1,039 | 1,038 |
+| … success from the same IP as the last failure | 985 | 985 |
+
+**Longest runs** (full list: `failure_runs.csv`)
+
+| UserName | Failed in a row | Start | End | Minutes | IPs | Ended in success? |
+|---|---:|---|---|---:|---:|---|
+| EJeanneau51 | 8,444 | 2022-07-04 04:11:00 | 2022-07-04 06:31:43 | 140.72 | 100 | Yes |
+| Admin | 1,277 | 2022-05-01 10:13:12 | 2022-11-30 19:14:34 | 307,261.37 | 330 | No |
+| ABragger43 | 16 | 2022-08-23 07:47:48 | 2022-08-24 06:55:07 | 1,387.32 | 2 | Yes |
+| ABragger43 | 15 | 2022-09-19 08:38:26 | 2022-09-20 07:03:23 | 1,344.95 | 2 | Yes |
+| ABragger43 | 11 | 2022-06-23 06:58:22 | 2022-06-23 07:01:49 | 3.45 | 1 | Yes |
+| LMaylor89 | 11 | 2022-09-08 11:14:23 | 2022-09-12 07:51:04 | 5,556.68 | 1 | Yes |
+| MVedeniktov67 | 11 | 2022-09-29 14:15:10 | 2022-09-29 14:20:14 | 5.07 | 1 | Yes |
+| GDunstone64 | 10 | 2022-11-10 16:13:34 | 2022-11-11 11:59:52 | 1,186.30 | 2 | Yes |
+| JGuerra86 | 10 | 2022-05-17 14:04:58 | 2022-05-17 14:07:54 | 2.93 | 1 | Yes |
+| SSpeariett40 | 10 | 2022-07-13 12:24:13 | 2022-07-14 08:06:44 | 1,182.52 | 2 | Yes |
+
+## One account, two distant locations
+
+Successful U.S. logins, excluding the default geolocation point (38.0, -97.0). Each user's location for a day is the median of that day's coordinates. A **switch** is two consecutive active days at least **500 miles** apart; users with **10 or more switches** are listed. Each switch may be physically possible (see the travel check), but repeated switching suggests a shared account or remote access.
+
+- **Users with any 500+ mile day-to-day switch:** 1
+- **Users flagged (10+ switches):** 1. All switches: `location_switches.csv`.
+
+| UserName | Switches | Active days | States |
+|---|---:|---:|---|
+| MPiddlesden66 | 67 | 134 | California, Illinois |
+
+## Location data quality
+
+- **Logins at the default geolocation point (38.0, -97.0)** (used when an IP cannot be placed): 20,814 attempts (18,040 successful) from 12 users and 13 IP addresses. Labeled state: Kansas (20,814).
+- The `State` label does not always match the coordinates (e.g. `FTrask86`'s Champaign, Illinois coordinates are labeled Kansas); this is not tested systematically here.
+- **U.S. rows whose `State` is not a U.S. state:** 143
+
+| State value | Rows | Users | Failed |
+|---|---:|---:|---:|
+| Denver | 143 | `AFilon70`, `PExcell8` | 55 |
+
+## IP address sharing
+
+- **IP addresses in the log:** 838; used by more than one username: 312
+- **Most usernames on one IP:** 274
+- **IP addresses per username:** 14 IPs: 5 users, 15 IPs: 5 users, 16 IPs: 15 users, 17 IPs: 445 users, 117 IPs: 1 user, 330 IPs: 1 user
+- IPs come from shared pools, so an IP address alone cannot tie an action to one person.
+
+| IPAddress | Usernames |
+|---|---:|
+| 99.20.143.159 | 274 |
+| 24.15.48.169 | 274 |
+| 24.15.48.163 | 274 |
+| 172.2.80.54 | 274 |
+| 216.171.10.132 | 274 |
+
+## Off-hours attempts (before 05:00)
+
+- **Attempts before 05:00:** 2,940 (successful: 0, failed: 2,940)
+
+| Date | UserName | Country | Attempts | Failed | First | Last |
+|---|---|---|---:|---:|---|---|
+| 2022-07-04 | EJeanneau51 | North Korea | 2,940 | 2,940 | 04:11:00 | 04:59:59 |
+
+## Same-second attempts
+
+- **Times a username made 2+ attempts in the same second:** 476 (953 rows, 140 usernames); same IP each time: 476
+
+| Outcomes in the same second | Times |
+|---|---:|
+| Success + Success | 301 |
+| Failure + Success | 151 |
+| Failure + Failure | 23 |
+| Failure + Success + Success | 1 |
+
+## Volume spikes (5x a user's own normal)
+
+A **spike** is a day on which a username made at least 5 times its own median number of daily attempts (median over the days it was active).
+
+- **Spike days:** 364 from 112 usernames, spread over 152 dates
+- **Most usernames spiking on one date:** 6
+
+| UserName | Date | Attempts | Own median | Ratio | Failed | IPs |
+|---|---|---:|---:|---:|---:|---:|
+| EJeanneau51 | 2022-07-04 | 8,445 | 18.0 | 469.17 | 8,444 | 101 |
+| BGheeorghie50 | 2022-06-21 | 161 | 14.0 | 11.50 | 16 | 1 |
+| CDorie24 | 2022-11-27 | 126 | 11.0 | 11.45 | 38 | 1 |
+| ABruckmann49 | 2022-09-01 | 140 | 13.0 | 10.77 | 38 | 1 |
+| LMartin52 | 2022-10-05 | 112 | 11.0 | 10.18 | 16 | 1 |
+| CStanett70 | 2022-11-21 | 182 | 18.0 | 10.11 | 54 | 1 |
+| MShanklin70 | 2022-05-17 | 126 | 13.0 | 9.69 | 14 | 1 |
+| TGawkes10 | 2022-06-24 | 154 | 16.0 | 9.62 | 19 | 1 |
+| TSchott64 | 2022-11-22 | 96 | 10.0 | 9.60 | 29 | 1 |
+| BStrand12 | 2022-10-14 | 182 | 19.0 | 9.58 | 9 | 1 |
+
 ## Full list: logins after termination
 
 All 4,595 logins, sorted by `LogEntry` ascending. Also saved as `post_termination_logins.csv`.

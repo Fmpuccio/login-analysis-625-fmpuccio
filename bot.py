@@ -28,6 +28,21 @@ HOLIDAY_SUMMARY = ROOT / "holiday_summary.csv"
 HOLIDAY_CHART = ROOT / "holiday_logins.png"
 DISTANCE_FLAGS = ROOT / "distance_flags.csv"
 DISTANCE_CHART = ROOT / "distance_flags.png"
+FAILURE_RUNS = ROOT / "failure_runs.csv"
+LOCATION_SWITCHES = ROOT / "location_switches.csv"
+
+DEFAULT_GEO_POINT = (38.0, -97.0)  # geolocation "somewhere in the U.S." fallback
+US_STATES = {
+    "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
+    "Connecticut", "Delaware", "District of Columbia", "Florida", "Georgia",
+    "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky",
+    "Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota",
+    "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire",
+    "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota",
+    "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island",
+    "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont",
+    "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming",
+}
 
 EARTH_RADIUS_MILES = 3958.8
 
@@ -965,6 +980,313 @@ def travel_check(log, min_miles=100, max_mph=500, closest_n=10):
     return lines
 
 
+def with_timestamp(log):
+    """Copy of the log with a combined Date + LoginTime timestamp column."""
+    out = log.copy()
+    out["Timestamp"] = out["Date"] + pd.to_timedelta(out["LoginTime"])
+    return out
+
+
+def failure_runs(log, min_run=5, fast_minutes=10, top_n=10):
+    """Runs of `min_run`+ consecutive failed attempts by the same username.
+
+    Evidence on account lockout: if failures keep coming and are followed by
+    a success, the account was not locked. Every username is included.
+    """
+    df = with_timestamp(log).sort_values(["UserName", "Timestamp", "LogEntry"])
+    df["Failed"] = df["LoginSuccess"] == "Failure"
+    new_run = (df["Failed"] != df.groupby("UserName")["Failed"].shift()) | (
+        df["UserName"] != df["UserName"].shift()
+    )
+    df["Run"] = new_run.cumsum()
+
+    runs = (
+        df.groupby("Run")
+        .agg(UserName=("UserName", "first"), Failed=("Failed", "first"),
+             Attempts=("Failed", "size"), FirstLogEntry=("LogEntry", "first"),
+             LastLogEntry=("LogEntry", "last"), Start=("Timestamp", "first"),
+             End=("Timestamp", "last"), FirstIP=("IPAddress", "first"),
+             LastIP=("IPAddress", "last"), IPs=("IPAddress", "nunique"),
+             FirstCountry=("Country", "first"))
+        .reset_index()
+    )
+    # Runs alternate failure/success per user, so the next run of the same
+    # user (if any) is a success run starting with the next successful login.
+    nxt = runs.shift(-1)
+    runs["EndedInSuccess"] = (nxt["UserName"] == runs["UserName"]) & (nxt["Failed"] == False)  # noqa: E712
+    runs["NextSuccessTime"] = nxt["Start"].where(runs["EndedInSuccess"])
+    runs["NextSuccessIP"] = nxt["FirstIP"].where(runs["EndedInSuccess"])
+
+    long = runs[runs["Failed"] & (runs["Attempts"] >= min_run)].copy()
+    long["Minutes"] = (long["End"] - long["Start"]).dt.total_seconds() / 60
+    long["SuccessSameIP"] = long["EndedInSuccess"] & (long["NextSuccessIP"] == long["LastIP"])
+    long = long.sort_values(["Attempts", "UserName", "Start"], ascending=[False, True, True])
+
+    out = pd.DataFrame({
+        "UserName": long["UserName"],
+        "FailedAttempts": long["Attempts"],
+        "FirstLogEntry": long["FirstLogEntry"],
+        "LastLogEntry": long["LastLogEntry"],
+        "Start": long["Start"].dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "End": long["End"].dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "Minutes": long["Minutes"].round(2),
+        "IPsUsed": long["IPs"],
+        "EndedInSuccess": long["EndedInSuccess"].map({True: "Yes", False: "No"}),
+        "NextSuccessTime": long["NextSuccessTime"].dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "SuccessFromSameIP": long["SuccessSameIP"].map({True: "Yes", False: "No"}),
+    })
+    out.to_csv(FAILURE_RUNS, index=False)
+
+    def summary(part):
+        return (len(part), int((part["Minutes"] <= fast_minutes).sum()),
+                int(part["EndedInSuccess"].sum()), int(part["SuccessSameIP"].sum()))
+
+    burst = (long["UserName"] == "Admin") | (long["FirstCountry"] == BURST_COUNTRY)
+    n_all, fast_all, succ_all, same_all = summary(long)
+    n_ex, fast_ex, succ_ex, same_ex = summary(long[~burst])
+
+    lines = [
+        "## Repeated failed logins (account lockout)",
+        "",
+        f"A **run** is {min_run} or more failed attempts in a row by the same "
+        "username (ordered by time), with no success in between. If runs keep "
+        "going and end in a success, the account was not locked. All usernames "
+        "are included; the second column leaves out `Admin` and runs that "
+        f"start with an attempt from {BURST_COUNTRY} (the July 4 burst).",
+        "",
+        "| | All runs | Excluding Admin and the burst |",
+        "|---|---:|---:|",
+        f"| Runs of {min_run}+ failures | {n_all:,} | {n_ex:,} |",
+        f"| … lasting {fast_minutes} minutes or less | {fast_all:,} | {fast_ex:,} |",
+        f"| … followed by a successful login | {succ_all:,} | {succ_ex:,} |",
+        f"| … success from the same IP as the last failure | {same_all:,} | {same_ex:,} |",
+        "",
+        f"**Longest runs** (full list: `{FAILURE_RUNS.name}`)",
+        "",
+        "| UserName | Failed in a row | Start | End | Minutes | IPs | Ended in success? |",
+        "|---|---:|---|---|---:|---:|---|",
+    ]
+    lines += [
+        f"| {r.UserName} | {r.FailedAttempts:,} | {r.Start} | {r.End} | "
+        f"{r.Minutes:,.2f} | {r.IPsUsed} | {r.EndedInSuccess} |"
+        for r in out.head(top_n).itertuples()
+    ]
+    lines.append("")
+    return lines
+
+
+def location_switching(log, min_miles=500, min_switches=10):
+    """Users whose daily location jumps `min_miles`+ between consecutive active
+    days at least `min_switches` times: one account used from two distant
+    'home' locations. Successful U.S. logins, default geolocation point removed."""
+    lat0, lon0 = DEFAULT_GEO_POINT
+    us = log[
+        (log["Country"] == "United States") & (log["LoginSuccess"] == "Success")
+        & ~((log["Latitude"] == lat0) & (log["Longitude"] == lon0))
+    ]
+    daily = (
+        us.groupby(["UserName", "Date"])
+        .agg(Latitude=("Latitude", "median"), Longitude=("Longitude", "median"),
+             State=("State", lambda s: s.mode().iloc[0]), Logins=("LogEntry", "size"))
+        .reset_index()
+        .sort_values(["UserName", "Date"])
+    )
+    prev = daily.groupby("UserName")[["Date", "Latitude", "Longitude", "State"]].shift()
+    daily = daily.join(prev.add_prefix("Prev")).dropna(subset=["PrevDate"])
+    daily["Miles"] = haversine_miles(daily["PrevLatitude"], daily["PrevLongitude"],
+                                     daily["Latitude"], daily["Longitude"])
+    switches = daily[daily["Miles"] >= min_miles]
+    per_user = switches.groupby("UserName").size()
+    flagged_users = per_user[per_user >= min_switches].sort_values(ascending=False)
+    flagged = switches[switches["UserName"].isin(flagged_users.index)]
+
+    pd.DataFrame({
+        "UserName": flagged["UserName"],
+        "PrevDate": flagged["PrevDate"].dt.strftime("%Y-%m-%d"),
+        "PrevState": flagged["PrevState"],
+        "Date": flagged["Date"].dt.strftime("%Y-%m-%d"),
+        "State": flagged["State"],
+        "Miles": flagged["Miles"].round(2),
+    }).to_csv(LOCATION_SWITCHES, index=False)
+
+    active_days = us.groupby("UserName")["Date"].nunique()
+    lines = [
+        "## One account, two distant locations",
+        "",
+        "Successful U.S. logins, excluding the default geolocation point "
+        f"{DEFAULT_GEO_POINT}. Each user's location for a day is the median of "
+        "that day's coordinates. A **switch** is two consecutive active days "
+        f"at least **{min_miles} miles** apart; users with **{min_switches} or "
+        "more switches** are listed. Each switch may be physically possible "
+        "(see the travel check), but repeated switching suggests a shared "
+        "account or remote access.",
+        "",
+        f"- **Users with any {min_miles}+ mile day-to-day switch:** {len(per_user):,}",
+        f"- **Users flagged ({min_switches}+ switches):** {len(flagged_users):,}. "
+        f"All switches: `{LOCATION_SWITCHES.name}`.",
+        "",
+        "| UserName | Switches | Active days | States |",
+        "|---|---:|---:|---|",
+    ]
+    for user, n in flagged_users.items():
+        states = ", ".join(sorted(us.loc[us["UserName"] == user, "State"].unique()))
+        lines.append(f"| {user} | {n:,} | {active_days[user]:,} | {states} |")
+    lines.append("")
+    return lines
+
+
+def location_data_quality(log):
+    """Logins placed at the default geolocation point, and State values that
+    are not U.S. states."""
+    lat0, lon0 = DEFAULT_GEO_POINT
+    us = log[log["Country"] == "United States"]
+    default = us[(us["Latitude"] == lat0) & (us["Longitude"] == lon0)]
+    labels = default["State"].value_counts()
+    odd = us[~us["State"].isin(US_STATES)]
+
+    lines = [
+        "## Location data quality",
+        "",
+        f"- **Logins at the default geolocation point {DEFAULT_GEO_POINT}** "
+        "(used when an IP cannot be placed): "
+        f"{len(default):,} attempts ({int((default['LoginSuccess'] == 'Success').sum()):,} "
+        f"successful) from {default['UserName'].nunique():,} users and "
+        f"{default['IPAddress'].nunique():,} IP addresses. Labeled state: "
+        + ", ".join(f"{s} ({n:,})" for s, n in labels.items()) + ".",
+        "- The `State` label does not always match the coordinates (e.g. "
+        "`FTrask86`'s Champaign, Illinois coordinates are labeled Kansas); this "
+        "is not tested systematically here.",
+        f"- **U.S. rows whose `State` is not a U.S. state:** {len(odd):,}",
+    ]
+    if len(odd):
+        lines += ["", "| State value | Rows | Users | Failed |", "|---|---:|---:|---:|"]
+        for state, grp in odd.groupby("State"):
+            lines.append(
+                f"| {state} | {len(grp):,} | "
+                + ", ".join(f"`{u}`" for u in sorted(grp["UserName"].unique()))
+                + f" | {int((grp['LoginSuccess'] == 'Failure').sum()):,} |"
+            )
+    lines.append("")
+    return lines
+
+
+def ip_sharing(log, top_n=5):
+    """How IP addresses are shared across usernames."""
+    users_per_ip = log.groupby("IPAddress")["UserName"].nunique()
+    ips_per_user = log.groupby("UserName")["IPAddress"].nunique()
+    top = users_per_ip.sort_values(ascending=False).head(top_n)
+    dist = ips_per_user.value_counts().sort_index()
+    lines = [
+        "## IP address sharing",
+        "",
+        f"- **IP addresses in the log:** {len(users_per_ip):,}; used by more "
+        f"than one username: {int((users_per_ip > 1).sum()):,}",
+        f"- **Most usernames on one IP:** {int(users_per_ip.max()):,}",
+        "- **IP addresses per username:** "
+        + ", ".join(f"{k} IPs: {v:,} user{'s' if v != 1 else ''}"
+                    for k, v in dist.items()),
+        "- IPs come from shared pools, so an IP address alone cannot tie an "
+        "action to one person.",
+        "",
+        "| IPAddress | Usernames |",
+        "|---|---:|",
+    ]
+    lines += [f"| {ip} | {n:,} |" for ip, n in top.items()]
+    lines.append("")
+    return lines
+
+
+def off_hours_logins(log, before="05:00:00"):
+    """All attempts before `before` (local log time)."""
+    early = log[log["LoginTime"] < before]
+    lines = [
+        f"## Off-hours attempts (before {before[:5]})",
+        "",
+        f"- **Attempts before {before[:5]}:** {len(early):,} "
+        f"(successful: {int((early['LoginSuccess'] == 'Success').sum()):,}, "
+        f"failed: {int((early['LoginSuccess'] == 'Failure').sum()):,})",
+    ]
+    if len(early):
+        grouped = (
+            early.groupby(["Date", "UserName", "Country"])
+            .agg(Attempts=("LogEntry", "size"),
+                 Failed=("LoginSuccess", lambda s: int((s == "Failure").sum())),
+                 First=("LoginTime", "min"), Last=("LoginTime", "max"))
+            .reset_index().sort_values(["Date", "UserName"])
+        )
+        lines += [
+            "",
+            "| Date | UserName | Country | Attempts | Failed | First | Last |",
+            "|---|---|---|---:|---:|---|---|",
+        ]
+        lines += [
+            f"| {r.Date:%Y-%m-%d} | {r.UserName} | {r.Country} | {r.Attempts:,} | "
+            f"{r.Failed:,} | {r.First} | {r.Last} |"
+            for r in grouped.itertuples()
+        ]
+    lines.append("")
+    return lines
+
+
+def same_second_logins(log):
+    """The same username with two or more attempts in the same second."""
+    df = with_timestamp(log)
+    dup = df[df.duplicated(["UserName", "Timestamp"], keep=False)]
+    groups = dup.groupby(["UserName", "Timestamp"])
+    mix = groups["LoginSuccess"].agg(lambda s: " + ".join(sorted(s))).value_counts()
+    same_ip = int((groups["IPAddress"].nunique() == 1).sum())
+    lines = [
+        "## Same-second attempts",
+        "",
+        f"- **Times a username made 2+ attempts in the same second:** "
+        f"{groups.ngroups:,} ({len(dup):,} rows, "
+        f"{dup['UserName'].nunique():,} usernames); same IP each time: {same_ip:,}",
+        "",
+        "| Outcomes in the same second | Times |",
+        "|---|---:|",
+    ]
+    lines += [f"| {k} | {v:,} |" for k, v in mix.items()]
+    lines.append("")
+    return lines
+
+
+def volume_spikes(log, ratio=5, top_n=10):
+    """User-days with `ratio`x or more the user's own median daily attempts."""
+    daily = log.groupby(["UserName", "Date"]).agg(
+        Attempts=("LogEntry", "size"),
+        Failed=("LoginSuccess", lambda s: int((s == "Failure").sum())),
+        IPs=("IPAddress", "nunique"),
+    ).reset_index()
+    daily["Median"] = daily.groupby("UserName")["Attempts"].transform("median")
+    daily["Ratio"] = daily["Attempts"] / daily["Median"]
+    spikes = daily[daily["Ratio"] >= ratio].sort_values(
+        ["Ratio", "UserName"], ascending=[False, True]
+    )
+    per_date = spikes.groupby("Date").size()
+    lines = [
+        f"## Volume spikes ({ratio}x a user's own normal)",
+        "",
+        f"A **spike** is a day on which a username made at least {ratio} times "
+        "its own median number of daily attempts (median over the days it was "
+        "active).",
+        "",
+        f"- **Spike days:** {len(spikes):,} from {spikes['UserName'].nunique():,} "
+        f"usernames, spread over {spikes['Date'].nunique():,} dates",
+        f"- **Most usernames spiking on one date:** "
+        f"{int(per_date.max()) if len(per_date) else 0:,}",
+        "",
+        "| UserName | Date | Attempts | Own median | Ratio | Failed | IPs |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    lines += [
+        f"| {r.UserName} | {r.Date:%Y-%m-%d} | {r.Attempts:,} | {r.Median:,.1f} | "
+        f"{r.Ratio:,.2f} | {r.Failed:,} | {r.IPs} |"
+        for r in spikes.head(top_n).itertuples()
+    ]
+    lines.append("")
+    return lines
+
+
 def write_facts(sections, bottom_sections=()):
     """Rewrite FACTS.md from scratch so it always matches the latest run.
 
@@ -1002,6 +1324,13 @@ def main():
     sections.append(gap_neighbor_analysis(log))
     sections.append(holiday_analysis(log))
     sections.append(travel_check(log))
+    sections.append(failure_runs(log))
+    sections.append(location_switching(log))
+    sections.append(location_data_quality(log))
+    sections.append(ip_sharing(log))
+    sections.append(off_hours_logins(log))
+    sections.append(same_second_logins(log))
+    sections.append(volume_spikes(log))
 
     write_facts(sections, bottom_sections)
 
