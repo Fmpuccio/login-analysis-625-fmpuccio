@@ -258,6 +258,30 @@ Attempts whose `UserName` matches no username in `employee_data.csv`. *Join:* lo
 
 Also saved as `holiday_summary.csv`.
 
+## Travel distance between consecutive logins
+
+*Rule:* successful U.S. logins only. For each username, each login is paired with its next one (consecutive among these logins). Distance is the haversine (great-circle) distance between the two coordinates, in miles (Earth radius 3,958.8 mi); time is the gap between the two `Date` + `LoginTime` timestamps. A pair is **flagged** if it is at least **100 miles** apart (coordinates come from IP geolocation and jitter by tens of miles) **and** implies more than **500 mph** (faster than a commercial flight).
+
+- **Successful U.S. logins:** 1,035,745
+- **Consecutive pairs:** 1,035,274
+- **Pairs at least 100 miles apart:** 936 (from 22 usernames)
+- **Pairs flagged:** 0 (from 0 usernames). Full list: `travel_flags.csv`.
+
+**Closest to the limit: the 10 fastest pairs at least 100 miles apart**
+
+| UserName | From | To | Previous login | Login | Miles | Hours | MPH |
+|---|---|---|---|---|---:|---:|---:|
+| MPiddlesden66 | Illinois | California | 2022-06-16 23:46:07 | 2022-06-17 07:53:56 | 1,782.38 | 8.13 | 219.23 |
+| MPiddlesden66 | California | Illinois | 2022-06-13 23:10:54 | 2022-06-14 07:49:18 | 1,766.31 | 8.64 | 204.43 |
+| MPiddlesden66 | California | Illinois | 2022-08-03 22:50:47 | 2022-08-04 08:05:35 | 1,765.08 | 9.25 | 190.89 |
+| MPiddlesden66 | California | Illinois | 2022-11-16 22:32:23 | 2022-11-17 07:55:40 | 1,788.37 | 9.39 | 190.49 |
+| MPiddlesden66 | California | Illinois | 2022-09-06 22:08:03 | 2022-09-07 07:51:38 | 1,782.38 | 9.73 | 183.25 |
+| MPiddlesden66 | California | Illinois | 2022-11-01 21:46:06 | 2022-11-02 07:55:16 | 1,765.08 | 10.15 | 173.85 |
+| MPiddlesden66 | California | Illinois | 2022-10-04 21:36:28 | 2022-10-05 07:50:22 | 1,761.94 | 10.23 | 172.20 |
+| MPiddlesden66 | Illinois | California | 2022-11-15 21:37:44 | 2022-11-16 07:59:25 | 1,782.38 | 10.36 | 172.02 |
+| MPiddlesden66 | Illinois | California | 2022-09-20 21:18:02 | 2022-09-21 07:53:04 | 1,782.38 | 10.58 | 168.41 |
+| MPiddlesden66 | California | Illinois | 2022-11-14 20:59:35 | 2022-11-15 07:54:57 | 1,782.38 | 10.92 | 163.18 |
+
 ## Full list: logins after termination
 
 All 4,595 logins, sorted by `LogEntry` ascending. Also saved as `post_termination_logins.csv`.

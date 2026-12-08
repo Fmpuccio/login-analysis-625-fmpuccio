@@ -12,6 +12,7 @@ import matplotlib
 matplotlib.use("Agg")  # write image files; no display needed
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter
+import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
@@ -25,6 +26,9 @@ MISSING_ENTRIES = ROOT / "missing_log_entries.csv"
 GAP_NEIGHBORS = ROOT / "gap_neighbors.csv"
 HOLIDAY_SUMMARY = ROOT / "holiday_summary.csv"
 HOLIDAY_CHART = ROOT / "holiday_logins.png"
+TRAVEL_FLAGS = ROOT / "travel_flags.csv"
+
+EARTH_RADIUS_MILES = 3958.8
 
 AS_OF = pd.Timestamp("2022-12-01")  # "today" per POLICY.md
 LOG_START, LOG_END = pd.Timestamp("2022-05-01"), pd.Timestamp("2022-11-30")
@@ -775,6 +779,93 @@ def holiday_analysis(log):
     return lines
 
 
+def haversine_miles(lat1, lon1, lat2, lon2):
+    """Great-circle distance in miles between coordinate pairs (vectorized)."""
+    lat1, lon1, lat2, lon2 = (np.radians(v) for v in (lat1, lon1, lat2, lon2))
+    a = (np.sin((lat2 - lat1) / 2) ** 2
+         + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2)
+    return 2 * EARTH_RADIUS_MILES * np.arcsin(np.sqrt(a))
+
+
+def travel_check(log, min_miles=100, max_mph=500, closest_n=10):
+    """Flag consecutive successful U.S. logins by the same username that are at
+    least `min_miles` apart and imply a speed over `max_mph` (faster than a
+    commercial flight). Flagged pairs -> travel_flags.csv."""
+    us = log[(log["Country"] == "United States") & (log["LoginSuccess"] == "Success")].copy()
+    us["Timestamp"] = us["Date"] + pd.to_timedelta(us["LoginTime"])
+    us = us.sort_values(["UserName", "Timestamp", "LogEntry"])
+
+    prev = us.groupby("UserName")[
+        ["LogEntry", "Timestamp", "State", "Latitude", "Longitude"]
+    ].shift()
+    pairs = us.join(prev.add_prefix("Prev")).dropna(subset=["PrevTimestamp"]).copy()
+    pairs["PrevLogEntry"] = pairs["PrevLogEntry"].astype(int)
+    pairs["Miles"] = haversine_miles(
+        pairs["PrevLatitude"], pairs["PrevLongitude"],
+        pairs["Latitude"], pairs["Longitude"],
+    )
+    pairs["Hours"] = (
+        pairs["Timestamp"] - pairs["PrevTimestamp"]
+    ).dt.total_seconds() / 3600
+    # Zero elapsed time: infinite speed if the places differ; such a pair is
+    # flagged only if it is also at least min_miles apart. 0 miles in 0 hours
+    # is never flagged.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pairs["MPH"] = np.where(pairs["Hours"] > 0,
+                                pairs["Miles"] / pairs["Hours"], np.inf)
+
+    far = pairs[pairs["Miles"] >= min_miles]
+    flagged = far[far["MPH"] > max_mph].sort_values(["UserName", "Timestamp"])
+
+    cols = [
+        "UserName", "PrevLogEntry", "LogEntry", "PrevTimestamp", "Timestamp",
+        "PrevState", "State", "PrevLatitude", "PrevLongitude", "Latitude",
+        "Longitude", "Miles", "Hours", "MPH",
+    ]
+    flagged[cols].round({"Miles": 2, "Hours": 2, "MPH": 2}).to_csv(
+        TRAVEL_FLAGS, index=False
+    )
+
+    closest = far.sort_values(
+        ["MPH", "UserName", "LogEntry"], ascending=[False, True, True]
+    ).head(closest_n)
+
+    lines = [
+        "## Travel distance between consecutive logins",
+        "",
+        f"*Rule:* successful U.S. logins only. For each username, each login is "
+        "paired with its next one (consecutive among these logins). Distance is "
+        "the haversine (great-circle) distance between the two coordinates, in "
+        f"miles (Earth radius {EARTH_RADIUS_MILES:,} mi); time is the gap between "
+        "the two `Date` + `LoginTime` timestamps. A pair is **flagged** if it is "
+        f"at least **{min_miles} miles** apart (coordinates come from IP "
+        "geolocation and jitter by tens of miles) **and** implies more than "
+        f"**{max_mph} mph** (faster than a commercial flight).",
+        "",
+        f"- **Successful U.S. logins:** {len(us):,}",
+        f"- **Consecutive pairs:** {len(pairs):,}",
+        f"- **Pairs at least {min_miles} miles apart:** {len(far):,} "
+        f"(from {far['UserName'].nunique():,} usernames)",
+        f"- **Pairs flagged:** {len(flagged):,} "
+        f"(from {flagged['UserName'].nunique():,} usernames). "
+        f"Full list: `{TRAVEL_FLAGS.name}`.",
+        "",
+        f"**Closest to the limit: the {len(closest)} fastest pairs at least "
+        f"{min_miles} miles apart**",
+        "",
+        "| UserName | From | To | Previous login | Login | Miles | Hours | MPH |",
+        "|---|---|---|---|---|---:|---:|---:|",
+    ]
+    lines += [
+        f"| {r.UserName} | {r.PrevState} | {r.State} | "
+        f"{r.PrevTimestamp:%Y-%m-%d %H:%M:%S} | {r.Timestamp:%Y-%m-%d %H:%M:%S} | "
+        f"{r.Miles:,.2f} | {r.Hours:,.2f} | {r.MPH:,.2f} |"
+        for r in closest.itertuples()
+    ]
+    lines.append("")
+    return lines
+
+
 def write_facts(sections, bottom_sections=()):
     """Rewrite FACTS.md from scratch so it always matches the latest run.
 
@@ -811,6 +902,7 @@ def main():
     sections.append(missing_log_entries(log))
     sections.append(gap_neighbor_analysis(log))
     sections.append(holiday_analysis(log))
+    sections.append(travel_check(log))
 
     write_facts(sections, bottom_sections)
 
