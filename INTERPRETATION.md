@@ -34,7 +34,11 @@ The agent's take:
 
 Your baseline/expectation and what the bot found:
 
-[What did you expect, and what did the bot compute?]
+**Expectation:** the company is closed on 5/30, 7/4, 9/5 and 11/24/2022, so logins should be far below a normal workday and close to a weekend day. Expected-if-open baseline: the average for the same weekday, May–November, excluding the holidays (Monday 8,094.82; Thursday 8,003.69). Closed reference: the average weekend day (1,347.31). Normal-range cutoff: the lowest non-holiday workday (7,293 on 2022-09-15).
+
+**What the bot found:** Memorial Day (164), Labor Day (169) and Thanksgiving (180) were about 98% below expected and below even a weekend day, consistent with the company being closed. July 4 is the exception: 8,533 logins, 5.41% above a normal Monday and inside the normal range. That total is misleading, though. 8,444 of those attempts were a burst from North Korea against one account, `EJeanneau51`, between 04:11 and 06:31, from 100 IP addresses, and every one failed. Without the burst, July 4 had 89 logins (−98.90% vs. expected), in line with the other holidays. So the company does appear closed on all four days; July 4 instead reveals a likely password-guessing attack.
+
+**What I would investigate:** who owns the North Korean IP addresses and whether the attempts were scripted; why account lockout or rate limiting did not stop 8,444 attempts in about two and a half hours; why `EJeanneau51` was targeted (leaked credentials, phishing, privileged access); whether the attacker ever succeeded later (any `EJeanneau51` success from an unusual location, and whether the password was reset); and why `EJeanneau51` has had no successful login since 2022-10-17.
 
 The agent's take:
 - Agent's answer: [paste it]

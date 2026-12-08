@@ -1,5 +1,5 @@
-Date,Weekday,ActualLogins,ExpectedA,DifferenceVsA,PctDifferenceVsA,BaselineC,WithinNormalRange
-2022-05-30,Monday,164,8094.82,-7930.82,-97.97,1347.31,No
-2022-07-04,Monday,8533,8094.82,438.18,5.41,1347.31,Yes
-2022-09-05,Monday,169,8094.82,-7925.82,-97.91,1347.31,No
-2022-11-24,Thursday,180,8003.69,-7823.69,-97.75,1347.31,No
+Date,Weekday,ActualLogins,ExpectedA,DifferenceVsA,PctDifferenceVsA,BaselineC,WithinNormalRange,BurstCountryAttempts,ActualExclBurstCountry,PctDifferenceVsAExclBurstCountry,WithinNormalRangeExclBurstCountry
+2022-05-30,Monday,164,8094.82,-7930.82,-97.97,1347.31,No,0,164,-97.97,No
+2022-07-04,Monday,8533,8094.82,438.18,5.41,1347.31,Yes,8444,89,-98.9,No
+2022-09-05,Monday,169,8094.82,-7925.82,-97.91,1347.31,No,0,169,-97.91,No
+2022-11-24,Thursday,180,8003.69,-7823.69,-97.75,1347.31,No,0,180,-97.75,No

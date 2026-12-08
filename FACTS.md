@@ -245,6 +245,17 @@ Attempts whose `UserName` matches no username in `employee_data.csv`. *Join:* lo
 
 ![Logins on 2022 company holidays: actual vs. expected](holiday_logins.png)
 
+**Excluding attempts from North Korea**
+
+| Date | Attempts from North Korea | Actual excl. these | % vs. A | Within normal range? |
+|---|---:|---:|---:|---|
+| 2022-05-30 | 0 | 164 | -97.97% | No |
+| 2022-07-04 | 8,444 | 89 | -98.90% | No |
+| 2022-09-05 | 0 | 169 | -97.91% | No |
+| 2022-11-24 | 0 | 180 | -97.75% | No |
+
+- **2022-07-04 burst:** 8,444 attempts from North Korea against `EJeanneau51`, 8,444 failed, between 04:11:00 and 06:31:43, from 100 IP addresses. Without them the day had 89 logins from 73 users (baseline C, average weekend day: 1,347.31).
+
 Also saved as `holiday_summary.csv`.
 
 ## Full list: logins after termination

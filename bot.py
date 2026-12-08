@@ -29,6 +29,7 @@ HOLIDAY_CHART = ROOT / "holiday_logins.png"
 AS_OF = pd.Timestamp("2022-12-01")  # "today" per POLICY.md
 LOG_START, LOG_END = pd.Timestamp("2022-05-01"), pd.Timestamp("2022-11-30")
 HOLIDAYS = pd.to_datetime(["2022-05-30", "2022-07-04", "2022-09-05", "2022-11-24"])
+BURST_COUNTRY = "North Korea"  # source of the July 4 failed-login burst
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -685,6 +686,22 @@ def holiday_analysis(log):
         {True: "Yes", False: "No"}
     )
 
+    # Same comparison with attempts from BURST_COUNTRY removed (a measured
+    # count for every holiday: 0 where there were none).
+    burst_rows = log[log["Country"] == BURST_COUNTRY]
+    burst_daily = burst_rows["Date"].value_counts()
+    summary["BurstCountryAttempts"] = [int(burst_daily.get(d, 0)) for d in HOLIDAYS]
+    summary["ActualExclBurstCountry"] = (
+        summary["ActualLogins"] - summary["BurstCountryAttempts"]
+    )
+    summary["PctDifferenceVsAExclBurstCountry"] = (
+        (summary["ActualExclBurstCountry"] - summary["ExpectedA"])
+        / summary["ExpectedA"] * 100
+    )
+    summary["WithinNormalRangeExclBurstCountry"] = (
+        summary["ActualExclBurstCountry"] >= cutoff
+    ).map({True: "Yes", False: "No"})
+
     chart_file = holiday_chart(summary, baseline_c)
     csv = summary.copy()
     csv["Date"] = csv["Date"].dt.strftime("%Y-%m-%d")
@@ -723,6 +740,34 @@ def holiday_analysis(log):
     lines += [
         "",
         f"![Logins on 2022 company holidays: actual vs. expected]({chart_file})",
+        "",
+        f"**Excluding attempts from {BURST_COUNTRY}**",
+        "",
+        "| Date | Attempts from " + BURST_COUNTRY + " | Actual excl. these | "
+        "% vs. A | Within normal range? |",
+        "|---|---:|---:|---:|---|",
+    ]
+    lines += [
+        f"| {r.Date:%Y-%m-%d} | {r.BurstCountryAttempts:,} | "
+        f"{r.ActualExclBurstCountry:,} | {r.PctDifferenceVsAExclBurstCountry:+.2f}% | "
+        f"{r.WithinNormalRangeExclBurstCountry} |"
+        for r in summary.itertuples()
+    ]
+    for r in summary[summary["BurstCountryAttempts"] > 0].itertuples():
+        burst = burst_rows[burst_rows["Date"] == r.Date]
+        rest = log[(log["Date"] == r.Date) & (log["Country"] != BURST_COUNTRY)]
+        users = ", ".join(f"`{u}`" for u in sorted(burst["UserName"].unique()))
+        n_fail = int((burst["LoginSuccess"] == "Failure").sum())
+        lines += [
+            "",
+            f"- **{r.Date:%Y-%m-%d} burst:** {len(burst):,} attempts from "
+            f"{BURST_COUNTRY} against {users}, {n_fail:,} failed, between "
+            f"{burst['LoginTime'].min()} and {burst['LoginTime'].max()}, from "
+            f"{burst['IPAddress'].nunique():,} IP addresses. Without them the day "
+            f"had {len(rest):,} logins from {rest['UserName'].nunique():,} users "
+            f"(baseline C, average weekend day: {baseline_c:,.2f}).",
+        ]
+    lines += [
         "",
         f"Also saved as `{HOLIDAY_SUMMARY.name}`.",
         "",
