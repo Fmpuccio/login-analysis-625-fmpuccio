@@ -29,6 +29,7 @@ HOLIDAY_CHART = ROOT / "holiday_logins.png"
 DISTANCE_FLAGS = ROOT / "distance_flags.csv"
 DISTANCE_CHART = ROOT / "distance_flags.png"
 FAILURE_RUNS = ROOT / "failure_runs.csv"
+FAILURE_RUNS_CHART = ROOT / "failure_runs.png"
 LOCATION_SWITCHES = ROOT / "location_switches.csv"
 
 DEFAULT_GEO_POINT = (38.0, -97.0)  # geolocation "somewhere in the U.S." fallback
@@ -987,6 +988,69 @@ def with_timestamp(log):
     return out
 
 
+def failure_runs_chart(fail_runs, min_run, max_plot=20):
+    """Bar chart (log y) of how often each length of consecutive-failure run
+    occurs; runs of `min_run`+ highlighted, the lockout threshold marked.
+    Runs longer than `max_plot` are named in a note instead of drawn."""
+    text, muted, grid = "#191919", "#666666", "#e5e5e5"
+    accent, rest = "#257de0", "#b8b8b8"
+
+    shown = fail_runs[fail_runs["Attempts"] <= max_plot]
+    outliers = fail_runs[fail_runs["Attempts"] > max_plot].sort_values(
+        "Attempts", ascending=False
+    )
+    long_shown = shown[shown["Attempts"] >= min_run]
+    n_long, n_long_success = len(long_shown), int(long_shown["EndedInSuccess"].sum())
+    top_len = int(shown["Attempts"].max())
+    counts = shown["Attempts"].value_counts().reindex(range(1, top_len + 1), fill_value=0)
+
+    fig, ax = plt.subplots(figsize=(9, 5), dpi=200)
+    fig.patch.set_facecolor("white")
+    colors = [accent if k >= min_run else rest for k in counts.index]
+    bars = ax.bar(counts.index, counts.values, width=0.7, color=colors, zorder=2)
+    ax.set_yscale("log")
+    for bar, n in zip(bars, counts.values):
+        if n:
+            ax.text(bar.get_x() + bar.get_width() / 2, n * 1.15, f"{n:,}",
+                    ha="center", va="bottom", fontsize=7, color=text)
+
+    ax.axvline(min_run - 0.5, color=text, linestyle="--", linewidth=1, zorder=3)
+    ax.text(min_run - 0.35, counts.max() * 2.2,
+            f"Typical lockout threshold: {min_run} failed attempts",
+            fontsize=8, color=text, va="top")
+    ax.text(min_run + 2.5, counts.max() / 25,
+            f"{n_long:,} runs reached {min_run} or more failures;\n"
+            f"{n_long_success:,} were followed by a successful login",
+            fontsize=9, color=text, va="top")
+
+    if len(outliers):
+        note = "Not drawn (off the scale): " + "; ".join(
+            f"{r.UserName} {r.Attempts:,} in a row" for r in outliers.itertuples()
+        )
+        fig.text(0.01, 0.01, note, fontsize=8, color=muted, ha="left", va="bottom")
+
+    ax.set_xticks(list(counts.index))
+    ax.set_ylim(0.7, counts.max() * 4)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.yaxis.set_minor_locator(plt.NullLocator())
+    ax.set_xlabel("Failed attempts in a row (same username, no success in between)",
+                  color=muted, fontsize=9)
+    ax.set_ylabel("Number of runs (log scale)", color=muted, fontsize=9)
+    ax.set_title(
+        f"Failed logins in a row: {n_long:,} runs reached {min_run}+ with no lockout",
+        loc="left", fontsize=12, color=text, pad=12,
+    )
+    ax.grid(axis="y", color=grid, linewidth=0.8, zorder=0)
+    ax.tick_params(colors=muted, length=0, labelsize=9)
+    for side in ["top", "right", "left"]:
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color(muted)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(FAILURE_RUNS_CHART)
+    plt.close(fig)
+    return FAILURE_RUNS_CHART.name
+
+
 def failure_runs(log, min_run=5, fast_minutes=10, top_n=10):
     """Runs of `min_run`+ consecutive failed attempts by the same username.
 
@@ -1060,6 +1124,26 @@ def failure_runs(log, min_run=5, fast_minutes=10, top_n=10):
         f"| … lasting {fast_minutes} minutes or less | {fast_all:,} | {fast_ex:,} |",
         f"| … followed by a successful login | {succ_all:,} | {succ_ex:,} |",
         f"| … success from the same IP as the last failure | {same_all:,} | {same_ex:,} |",
+        "",
+        "**All failure runs by length** (every streak of 1 or more failures)",
+        "",
+        "| Failed in a row | Runs | Followed by a successful login |",
+        "|---|---:|---:|",
+    ]
+    fail_runs = runs[runs["Failed"]]
+    buckets = [(1, 1), (2, 2), (3, 3), (4, 4), (min_run, 9), (10, None)]
+    for lo, hi in buckets:
+        part = fail_runs[(fail_runs["Attempts"] >= lo)
+                         & ((fail_runs["Attempts"] <= hi) if hi else True)]
+        label = str(lo) if lo == hi else (f"{lo}–{hi}" if hi else f"{lo}+")
+        lines.append(f"| {label} | {len(part):,} | {int(part['EndedInSuccess'].sum()):,} |")
+    lines.append(f"| **Total** | {len(fail_runs):,} | "
+                 f"{int(fail_runs['EndedInSuccess'].sum()):,} |")
+
+    chart_file = failure_runs_chart(fail_runs, min_run)
+    lines += [
+        "",
+        f"![Failed logins in a row, by run length]({chart_file})",
         "",
         f"**Longest runs** (full list: `{FAILURE_RUNS.name}`)",
         "",

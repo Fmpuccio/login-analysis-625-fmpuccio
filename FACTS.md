@@ -296,6 +296,20 @@ A **run** is 5 or more failed attempts in a row by the same username (ordered by
 | … followed by a successful login | 1,039 | 1,038 |
 | … success from the same IP as the last failure | 985 | 985 |
 
+**All failure runs by length** (every streak of 1 or more failures)
+
+| Failed in a row | Runs | Followed by a successful login |
+|---|---:|---:|
+| 1 | 145,584 | 145,514 |
+| 2 | 31,231 | 31,213 |
+| 3 | 7,945 | 7,942 |
+| 4 | 2,274 | 2,273 |
+| 5–9 | 1,030 | 1,029 |
+| 10+ | 11 | 10 |
+| **Total** | 188,075 | 187,981 |
+
+![Failed logins in a row, by run length](failure_runs.png)
+
 **Longest runs** (full list: `failure_runs.csv`)
 
 | UserName | Failed in a row | Start | End | Minutes | IPs | Ended in success? |
